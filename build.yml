@@ -1,0 +1,35 @@
+name: Build LumaClock
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build unsigned app archive
+        run: |
+          xcodebuild -project LumaClock.xcodeproj \
+            -scheme LumaClock \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/LumaClock.xcarchive \
+            CODE_SIGNING_ALLOWED=NO archive
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p build/Payload
+          cp -R build/LumaClock.xcarchive/Products/Applications/LumaClock.app build/Payload/
+          cd build && zip -qr LumaClock-unsigned.ipa Payload
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LumaClock-unsigned-IPA
+          path: build/LumaClock-unsigned.ipa
