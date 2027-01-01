@@ -1,0 +1,61 @@
+name: Build LumaClock
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack project
+        run: |
+          if [ ! -f project.yml ]; then
+            ZIP=$(ls *.zip 2>/dev/null | head -1 || true)
+            if [ -n "$ZIP" ]; then unzip -oq "$ZIP" -d _unz; fi
+            SPEC=$(find . -name project.yml -not -path './.git/*' | head -1)
+            if [ -z "$SPEC" ]; then
+              echo "::error::project.yml не найден. Загрузи LumaClock_iOS26_v2.zip в корень репозитория."
+              ls -la
+              exit 1
+            fi
+            cp -R "$(dirname "$SPEC")"/. .
+          fi
+
+      - name: Select Xcode
+        run: |
+          APP=/Applications/Xcode_26.5.app
+          [ -d "$APP" ] || APP=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$APP"
+          xcodebuild -version
+
+      - name: Generate project
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/xg.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip
+          unzip -oq "$RUNNER_TEMP/xg.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+
+      - name: Build unsigned IPA
+        run: |
+          set -o pipefail
+          xcodebuild build -project LumaClock.xcodeproj -scheme LumaClock \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build/device CODE_SIGNING_ALLOWED=NO | tee build-device.log
+          mkdir -p build/ipa/Payload
+          cp -R build/device/Build/Products/Release-iphoneos/LumaClock.app build/ipa/Payload/
+          test -d build/ipa/Payload/LumaClock.app/PlugIns/LumaClockWidget.appex
+          test -f build/ipa/Payload/LumaClock.app/AnimeClock/fc_anime_a_0.gif
+          (cd build/ipa && zip -qry ../LumaClock-unsigned.ipa Payload)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LumaClock-unsigned-ipa
+          path: build/LumaClock-unsigned.ipa
+
+      - name: Show compile errors
+        if: failure()
+        run: |
+          if [ -f build-device.log ]; then grep -E "error:|BUILD FAILED" build-device.log | sort -u | head -40; fi
